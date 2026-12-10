@@ -300,6 +300,48 @@ near either one:
 curl -s "ntfy.sh/mytopic/json?poll=1&since=nFS3knfcQ1xe"
 ```
 
+### Topic archive export
+For compliance or offline archiving, `GET <topic>/export` streams a ZIP archive containing a
+complete chronological `messages.json` array and the server-hosted attachments. The export uses
+the same topic read permissions as the JSON poll endpoint.
+
+By default, the range is the preceding three calendar months. Use `start` and `end` to select an
+inclusive Unix-second range. The parameters also accept RFC 3339 timestamps, `YYYY-MM-DD` dates,
+and durations such as `30d` or `720h`. Common aliases are `start_time`/`from`/`since` and
+`end_time`/`to`/`until`. The `/<topic>/archive` and `/v1/topics/<topic>/export` paths are
+aliases; appending `.zip` is also accepted.
+
+```
+# Last three months (the default)
+curl -L -o mytopic-export.zip "https://ntfy.example.com/mytopic/export"
+
+# Explicit Unix-second range
+curl -L -o mytopic-export.zip \
+  "https://ntfy.example.com/mytopic/export?start=1751328000&end=1759276800"
+
+# Protected topic with a read token or basic auth
+curl -L -u reader:password -o mytopic-export.zip \
+  "https://ntfy.example.com/mytopic/export?start=2026-09-10&end=2026-12-10"
+```
+
+The archive contains:
+
+* `messages.json` — JSON array ordered from oldest to newest. Each entry is the full ntfy message
+  object, including `id`, `time`, `title`, `message` (content), `priority`, tags, actions and
+  attachment metadata.
+* `attachments/<message-id>/<filename>` — attachment bytes stored by the ntfy server. The
+  `attachment.archive_path` field in `messages.json` points to the packaged file.
+* `manifest.json` — the requested range, message count, attachment count and attachment bytes.
+* `README.txt` — a short description of the archive layout.
+
+External attachment URLs supplied with `Attach:` are not downloaded by the export; their original
+URLs remain in `messages.json`. Messages and attachments are only available while the server's
+[message cache and attachment retention](../config.md#message-cache) retain them.
+
+The export reads in keyset-paginated batches and streams every ZIP entry, so a 100,000-message export
+does not materialize the full message list or attachment payload in memory. Export requests are
+independent and can run concurrently; read-only queries do not block message publishing.
+
 ### Filter messages
 You can filter which messages are returned based on the well-known message fields `id`, `message`, `title`, `priority` and
 `tags`. Here's an example that only returns messages of high or urgent priority that contains the both tags 

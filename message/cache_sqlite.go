@@ -85,6 +85,17 @@ const (
 		ORDER BY time DESC, id DESC
 		LIMIT 1
 	`
+	sqliteSelectExportMessagesQuery = `
+		SELECT mid, sequence_id, time, event, expires, topic, message, title, priority, tags, click, icon, actions, attachment_name, attachment_type, attachment_size, attachment_expires, attachment_url, sender, user, content_type, encoding, id
+		FROM messages
+		WHERE topic = ?
+		  AND published = 1
+		  AND time >= ?
+		  AND time <= ?
+		  AND (time > ? OR (time = ? AND id > ?))
+		ORDER BY time ASC, id ASC
+		LIMIT ?
+	`
 	sqliteSelectMessagesDueQuery = `
 		SELECT mid, sequence_id, time, event, expires, topic, message, title, priority, tags, click, icon, actions, attachment_name, attachment_type, attachment_size, attachment_expires, attachment_url, sender, user, content_type, encoding
 		FROM messages
@@ -117,6 +128,7 @@ var sqliteQueries = queries{
 	selectMessageRowID:               sqliteSelectMessageRowIDQuery,
 	selectMessagesSinceID:            sqliteSelectMessagesSinceIDQuery,
 	selectMessagesSinceIDScheduled:   sqliteSelectMessagesSinceIDIncludeScheduledQuery,
+	selectExportMessages:             sqliteSelectExportMessagesQuery,
 	selectRecentRowIDs:               sqliteSelectRecentRowIDsQuery,
 	selectMessagesAfterRowID:         sqliteSelectMessagesAfterRowIDQuery,
 	selectMessagesLatest:             sqliteSelectMessagesLatestQuery,

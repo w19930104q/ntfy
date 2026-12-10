@@ -87,6 +87,17 @@ const (
 		ORDER BY time DESC, id DESC
 		LIMIT 1
 	`
+	postgresSelectExportMessagesQuery = `
+		SELECT mid, sequence_id, time, event, expires, topic, message, title, priority, tags, click, icon, actions, attachment_name, attachment_type, attachment_size, attachment_expires, attachment_url, sender, user_id, content_type, encoding, id
+		FROM message
+		WHERE topic = $1
+		  AND published = TRUE
+		  AND time >= $2
+		  AND time <= $3
+		  AND (time > $4 OR (time = $5 AND id > $6))
+		ORDER BY time ASC, id ASC
+		LIMIT $7
+	`
 	postgresSelectMessagesDueQuery = `
 		SELECT mid, sequence_id, time, event, expires, topic, message, title, priority, tags, click, icon, actions, attachment_name, attachment_type, attachment_size, attachment_expires, attachment_url, sender, user_id, content_type, encoding
 		FROM message
@@ -139,6 +150,7 @@ var postgresQueries = queries{
 	selectMessageRowID:               postgresSelectMessageRowIDQuery,
 	selectMessagesSinceID:            postgresSelectMessagesSinceIDQuery,
 	selectMessagesSinceIDScheduled:   postgresSelectMessagesSinceIDIncludeScheduledQuery,
+	selectExportMessages:             postgresSelectExportMessagesQuery,
 	selectRecentRowIDs:               postgresSelectRecentRowIDsQuery,
 	selectMessagesAfterRowID:         postgresSelectMessagesAfterRowIDQuery,
 	selectMessagesLatest:             postgresSelectMessagesLatestQuery,

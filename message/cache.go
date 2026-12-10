@@ -62,6 +62,7 @@ type queries struct {
 	selectMessageRowID               string
 	selectMessagesSinceID            string
 	selectMessagesSinceIDScheduled   string
+	selectExportMessages             string
 	selectRecentRowIDs               string
 	selectMessagesAfterRowID         string
 	selectMessagesLatest             string
