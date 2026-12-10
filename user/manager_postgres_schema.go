@@ -56,6 +56,7 @@ const (
 			provisioned BOOLEAN NOT NULL,
 			PRIMARY KEY (user_id, topic)
 		);
+		CREATE INDEX IF NOT EXISTS idx_user_access_topic ON user_access (topic);
 		CREATE TABLE IF NOT EXISTS user_token (
 			user_id TEXT NOT NULL REFERENCES "user"(id) ON DELETE CASCADE,
 			token TEXT NOT NULL UNIQUE,
@@ -162,6 +163,12 @@ const (
 
 	// 10 -> 11: The topic table
 	postgresMigrate10To11UpdateQueries = postgresCreateTopicTableQuery
+
+	// 11 -> 12: Topic-centric ACL listings query user_access by topic. The primary key is
+	// (user_id, topic), so a topic-only predicate otherwise scans every grant.
+	postgresMigrate11To12UpdateQueries = `
+		CREATE INDEX IF NOT EXISTS idx_user_access_topic ON user_access (topic);
+	`
 )
 
 var (
@@ -175,5 +182,6 @@ var (
 		{From: 8, To: 9}:   schema.Nop, // 8 -> 9 repairs a SQLite-only foreign key defect; nothing to do on Postgres
 		{From: 9, To: 10}:  schema.Query(postgresMigrate9To10UpdateQueries),
 		{From: 10, To: 11}: schema.Query(postgresMigrate10To11UpdateQueries),
+		{From: 11, To: 12}: schema.Query(postgresMigrate11To12UpdateQueries),
 	}
 )

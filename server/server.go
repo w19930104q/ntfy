@@ -129,6 +129,7 @@ var (
 	apiTiersPath                                         = "/v1/tiers"
 	apiUsersPath                                         = "/v1/users"
 	apiUsersAccessPath                                   = "/v1/users/access"
+	apiTopicAccessPathRegex                              = regexp.MustCompile(`^/v1/topics/([-_A-Za-z0-9]{1,64})/access$`)
 	apiUsersTokensPath                                   = "/v1/users/tokens"
 	apiUsersPasswordResetPath                            = "/v1/users/password/reset"
 	apiAccountPath                                       = "/v1/account"
@@ -791,10 +792,14 @@ func (s *Server) handleInternal(w http.ResponseWriter, r *http.Request, v *visit
 		return s.ensureAdmin(s.handleUsersUpdate)(w, r, v)
 	} else if r.Method == http.MethodDelete && r.URL.Path == apiUsersPath {
 		return s.ensureAdmin(s.handleUsersDelete)(w, r, v)
+	} else if r.Method == http.MethodGet && r.URL.Path == apiUsersAccessPath {
+		return s.ensureAdmin(s.handleAccessGet)(w, r, v)
 	} else if (r.Method == http.MethodPut || r.Method == http.MethodPost) && r.URL.Path == apiUsersAccessPath {
 		return s.ensureAdmin(s.handleAccessAllow)(w, r, v)
 	} else if r.Method == http.MethodDelete && r.URL.Path == apiUsersAccessPath {
 		return s.ensureAdmin(s.handleAccessReset)(w, r, v)
+	} else if r.Method == http.MethodGet && apiTopicAccessPathRegex.MatchString(r.URL.Path) {
+		return s.ensureAdmin(s.handleTopicAccessGet)(w, r, v)
 	} else if r.Method == http.MethodGet && r.URL.Path == apiUsersTokensPath {
 		return s.ensureAdmin(s.handleUsersTokensGet)(w, r, v)
 	} else if r.Method == http.MethodPost && r.URL.Path == apiUsersTokensPath {

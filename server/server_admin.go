@@ -261,6 +261,43 @@ func (s *Server) handleUsersDelete(w http.ResponseWriter, r *http.Request, v *vi
 	return s.writeJSON(w, newSuccessResponse())
 }
 
+func (s *Server) handleAccessGet(w http.ResponseWriter, r *http.Request, v *visitor) error {
+	topic := r.URL.Query().Get("topic")
+	if topic == "" {
+		return errHTTPBadRequest.Wrap("missing \"topic\" query parameter")
+	}
+	grants, err := s.userManager.TopicGrants(topic)
+	if err != nil {
+		return mapUserErrorToHTTP(err)
+	}
+	return s.writeTopicAccessGrants(w, grants)
+}
+
+func (s *Server) handleTopicAccessGet(w http.ResponseWriter, r *http.Request, v *visitor) error {
+	matches := apiTopicAccessPathRegex.FindStringSubmatch(r.URL.Path)
+	if len(matches) != 2 {
+		return errHTTPNotFound
+	}
+	grants, err := s.userManager.TopicGrants(matches[1])
+	if err != nil {
+		return mapUserErrorToHTTP(err)
+	}
+	return s.writeTopicAccessGrants(w, grants)
+}
+
+func (s *Server) writeTopicAccessGrants(w http.ResponseWriter, grants []user.TopicGrant) error {
+	response := make([]*apiAccessGrantResponse, 0, len(grants))
+	for _, grant := range grants {
+		response = append(response, &apiAccessGrantResponse{
+			Username:    grant.Username,
+			Topic:       grant.TopicPattern,
+			Permission:  grant.Permission.String(),
+			Provisioned: grant.Provisioned,
+		})
+	}
+	return s.writeJSON(w, response)
+}
+
 func (s *Server) handleAccessAllow(w http.ResponseWriter, r *http.Request, v *visitor) error {
 	req, err := readJSONWithLimit[apiAccessAllowRequest](r.Body, jsonBodyBytesLimit, false)
 	if err != nil {
@@ -280,6 +317,10 @@ func (s *Server) handleAccessAllow(w http.ResponseWriter, r *http.Request, v *vi
 	if err := s.userManager.AllowAccess(req.Username, req.Topic, permission); err != nil {
 		return mapUserErrorToHTTP(err)
 	}
+	// A deny or downgrade can remove read access from an existing stream. Re-check it directly
+	// even when the ACL cache is disabled; the cache-enabled write path already does this via
+	// its reload callback, and this second check is then a no-op.
+	s.reauthorizeSubscriberUser(u, req.Topic)
 	return s.writeJSON(w, newSuccessResponse())
 }
 
@@ -302,16 +343,10 @@ func (s *Server) handleAccessReset(w http.ResponseWriter, r *http.Request, v *vi
 	if err := s.userManager.ResetAccess(req.Username, req.Topic); err != nil {
 		return mapUserErrorToHTTP(err)
 	}
-	// Without a username, the whole ACL is gone. Subscribers are not killed here; the periodic
-	// re-authorization of long-lived subscriptions catches up with them.
 	if u != nil {
-		topicPattern := req.Topic
-		if topicPattern == "" {
-			topicPattern = "*"
-		}
-		if err := s.killUserSubscriber(u, topicPattern); err != nil { // This may be a pattern
-			return err
-		}
+		s.reauthorizeSubscriberUser(u, req.Topic)
+	} else {
+		s.reauthorizeAllSubscribers()
 	}
 	return s.writeJSON(w, newSuccessResponse())
 }
@@ -570,7 +605,7 @@ func (s *Server) handleAdminSocket(w http.ResponseWriter, r *http.Request) {
 	r = withContext(r, map[contextKey]any{contextAdminSocket: true})
 	v := newVisitor(s.visitors, adminSocketIP, adminSocketUser)
 	adminLog(v, r).Debug("Admin socket request")
-	if !slices.Contains(adminSocketPaths, r.URL.Path) {
+	if !slices.Contains(adminSocketPaths, r.URL.Path) && !apiTopicAccessPathRegex.MatchString(r.URL.Path) {
 		s.handleError(w, r, v, errHTTPNotFound) // Publishing, subscribing, the web app, etc. are not served here
 		return
 	}
@@ -579,15 +614,40 @@ func (s *Server) handleAdminSocket(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) killUserSubscriber(u *user.User, topicPattern string) error {
-	topics, err := s.topicsFromPattern(topicPattern)
-	if err != nil {
-		return err
+// reauthorizeSubscriberUser closes the matching live streams of one subject when the new ACL no
+// longer permits reading the topic. A "*" subject is the Everyone rule, which Authorize also
+// evaluates as the fallback for authenticated users without a more specific rule. The check is
+// against the current manager state: with the cache enabled the write has already reloaded it,
+// and with the cache disabled Authorize queries the database.
+func (s *Server) reauthorizeSubscriberUser(u *user.User, topicPattern string) {
+	if s.userManager == nil || u == nil {
+		return
 	}
-	for _, t := range topics {
-		t.CancelSubscriberUser(u.ID)
+	if topicPattern == "" {
+		topicPattern = "*"
 	}
-	return nil
+	for _, t := range s.topicsForAccessChange(topicPattern) {
+		t.CancelSubscribersWhere(func(subscriber *user.User) bool {
+			if u.Name != user.Everyone && (subscriber == nil || subscriber.Name != u.Name) {
+				return false
+			}
+			return s.userManager.Authorize(subscriber, t.ID, user.PermissionRead) != nil
+		})
+	}
+}
+
+// reauthorizeAllSubscribers closes every local stream that the current ACL no longer permits.
+// It is used after an operation that removes the whole ACL, where no single subject/topic key
+// identifies the affected streams.
+func (s *Server) reauthorizeAllSubscribers() {
+	if s.userManager == nil {
+		return
+	}
+	for _, t := range s.allTopics() {
+		t.CancelSubscribersWhere(func(subscriber *user.User) bool {
+			return s.userManager.Authorize(subscriber, t.ID, user.PermissionRead) != nil
+		})
+	}
 }
 
 // broadcastAccessChanged tells the other cluster nodes that this node changed access entries, so
@@ -607,6 +667,12 @@ func (s *Server) handlePeerAccessChanged() {
 		return
 	}
 	s.userManager.RequestAccessCacheReload() // Coalesced: a burst of peer changes costs at most two reloads
+	if !s.config.AuthAccessCacheEnabled {
+		// Without the cache there is no reload-change callback. Re-check every local stream
+		// directly against the shared database so a revocation on another node also disconnects
+		// this node's subscribers immediately.
+		s.reauthorizeAllSubscribers()
+	}
 }
 
 // userDeleted ends a deleted user's streams on this node and tells the other cluster nodes, which end

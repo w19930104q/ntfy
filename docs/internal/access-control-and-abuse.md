@@ -140,6 +140,7 @@ classDiagram
         Authorize(user, topic, perm) error
         AllowAccess(username, pattern, perm)
         ResetAccess(username, pattern)
+        TopicGrants(topicOrPattern) []TopicGrant
         RequestAccessCacheReload()
     }
     User --> Role
@@ -304,8 +305,12 @@ sequenceDiagram
 | `ntfy access` from the CLI (separate process) | periodic reload, every 67s (compile-time, no config key) |
 
 `authorizeSubscribed` re-checks a new stream right after it subscribed, closing the race with a
-concurrent reload. Without the cache, a changed ACL applies to the next request, but open streams
-are not re-checked. Deleted users' streams end via `handleUsersDeleted` (cluster `DeletedUserIDs`).
+concurrent reload. The admin access handlers also re-check the affected local streams after a grant,
+deny, or reset, so revocation disconnects open subscriptions even when the cache is disabled; a
+peer signal triggers the same direct re-check on cache-disabled nodes. ACL changes made by a separate
+`ntfy access` process are enforced on the next publish/subscribe request against the database and
+are caught for open streams by the periodic cache reload when `auth-access-cache` is enabled.
+Deleted users' streams end via `handleUsersDeleted` (cluster `DeletedUserIDs`).
 
 ## 2. Application-layer denial and error codes
 

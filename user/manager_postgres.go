@@ -101,6 +101,13 @@ const (
 		FROM user_access
 		ORDER BY LENGTH(topic) DESC, CASE WHEN write THEN 1 ELSE 0 END DESC, CASE WHEN read THEN 1 ELSE 0 END DESC, topic
 	`
+	postgresSelectTopicAccessQuery = `
+		SELECT u.user_name, a.topic, a.read, a.write, a.provisioned
+		FROM user_access a
+		JOIN "user" u ON u.id = a.user_id
+		WHERE a.topic = $1
+		ORDER BY u.user_name ASC, CASE WHEN a.write THEN 1 ELSE 0 END DESC, CASE WHEN a.read THEN 1 ELSE 0 END DESC
+	`
 	postgresSelectUserAccessQuery = `
 		SELECT topic, read, write, provisioned
 		FROM user_access
@@ -285,6 +292,7 @@ var postgresQueries = queries{
 	deleteUsersProvisioned:         postgresDeleteUsersProvisionedQuery,
 	selectTopicPerms:               postgresSelectTopicPermsQuery,
 	selectAccessCacheAll:           postgresSelectAccessCacheAllQuery,
+	selectTopicAccess:              postgresSelectTopicAccessQuery,
 	selectUserAllAccess:            postgresSelectUserAllAccessQuery,
 	selectUserAccess:               postgresSelectUserAccessQuery,
 	selectUserReservations:         postgresSelectUserReservationsQuery,

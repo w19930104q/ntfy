@@ -65,6 +65,7 @@ const (
 			FOREIGN KEY (user_id) REFERENCES user (id) ON DELETE CASCADE,
 		    FOREIGN KEY (owner_user_id) REFERENCES user (id) ON DELETE CASCADE
 		);
+		CREATE INDEX IF NOT EXISTS idx_user_access_topic ON user_access (topic);
 		CREATE TABLE IF NOT EXISTS user_token (
 			user_id TEXT NOT NULL,
 			token TEXT NOT NULL,
@@ -403,6 +404,12 @@ const (
 
 	// 10 -> 11: The topic table
 	sqliteMigrate10To11UpdateQueries = sqliteCreateTopicTableQuery
+
+	// 11 -> 12: Topic-centric ACL listings query user_access by topic. The primary key is
+	// (user_id, topic), so a topic-only predicate otherwise scans every grant.
+	sqliteMigrate11To12UpdateQueries = `
+		CREATE INDEX IF NOT EXISTS idx_user_access_topic ON user_access (topic);
+	`
 )
 
 var (
@@ -421,6 +428,7 @@ var (
 		{From: 8, To: 9}:   schema.Query(sqliteMigrate8To9UpdateQueries),
 		{From: 9, To: 10}:  schema.Query(sqliteMigrate9To10UpdateQueries),
 		{From: 10, To: 11}: schema.Query(sqliteMigrate10To11UpdateQueries),
+		{From: 11, To: 12}: schema.Query(sqliteMigrate11To12UpdateQueries),
 	}
 )
 

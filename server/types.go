@@ -206,6 +206,13 @@ type apiAccessResetRequest struct {
 	Topic    string `json:"topic"`
 }
 
+type apiAccessGrantResponse struct {
+	Username    string `json:"username"`
+	Topic       string `json:"topic"` // This may be a pattern
+	Permission  string `json:"permission"`
+	Provisioned bool   `json:"provisioned,omitempty"`
+}
+
 type apiUsersTokensAddRequest struct {
 	Username string `json:"username"`
 	Label    string `json:"label"`

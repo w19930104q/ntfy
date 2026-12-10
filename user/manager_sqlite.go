@@ -107,6 +107,13 @@ const (
 		FROM user_access
 		ORDER BY LENGTH(topic) DESC, write DESC, read DESC, topic
 	`
+	sqliteSelectTopicAccessQuery = `
+		SELECT u.user, a.topic, a.read, a.write, a.provisioned
+		FROM user_access a
+		JOIN user u ON u.id = a.user_id
+		WHERE a.topic = ?
+		ORDER BY u.user ASC, a.write DESC, a.read DESC
+	`
 	sqliteSelectUserAccessQuery = `
 		SELECT topic, read, write, provisioned
 		FROM user_access
@@ -283,6 +290,7 @@ var sqliteQueries = queries{
 	deleteUsersProvisioned:         sqliteDeleteUsersProvisionedQuery,
 	selectTopicPerms:               sqliteSelectTopicPermsQuery,
 	selectAccessCacheAll:           sqliteSelectAccessCacheAllQuery,
+	selectTopicAccess:              sqliteSelectTopicAccessQuery,
 	selectUserAllAccess:            sqliteSelectUserAllAccessQuery,
 	selectUserAccess:               sqliteSelectUserAccessQuery,
 	selectUserReservations:         sqliteSelectUserReservationsQuery,

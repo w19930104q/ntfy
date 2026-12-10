@@ -514,6 +514,228 @@ func TestAccess_AllowReset_KillConnection(t *testing.T) {
 	})
 }
 
+func TestAccess_TopicGrantsList(t *testing.T) {
+	forEachBackend(t, func(t *testing.T, databaseURL string) {
+		c := newTestConfigWithAuthFile(t, databaseURL)
+		c.AuthDefault = user.PermissionDenyAll
+		s := newTestServer(t, c)
+		defer s.closeDatabases()
+
+		require.Nil(t, s.userManager.AddUser("phil", "phil", user.RoleAdmin, false))
+		require.Nil(t, s.userManager.AddUser("ben", "ben", user.RoleUser, false))
+		require.Nil(t, s.userManager.AddUser("emma", "emma", user.RoleUser, false))
+		require.Nil(t, s.userManager.AllowAccess("ben", "gold_topic", user.PermissionReadWrite))
+		require.Nil(t, s.userManager.AllowAccess("emma", "gold_topic", user.PermissionRead))
+		require.Nil(t, s.userManager.AllowAccess(user.Everyone, "gold*", user.PermissionRead))
+
+		admin := map[string]string{"Authorization": util.BasicAuth("phil", "phil")}
+		expected := []*apiAccessGrantResponse{
+			{Username: "ben", Topic: "gold_topic", Permission: "read-write"},
+			{Username: "emma", Topic: "gold_topic", Permission: "read-only"},
+		}
+
+		rr := request(t, s, "GET", "/v1/users/access?topic=gold_topic", "", admin)
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		var grants []*apiAccessGrantResponse
+		require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &grants))
+		require.Equal(t, expected, grants)
+
+		rr = request(t, s, "GET", "/v1/topics/gold_topic/access", "", admin)
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		grants = nil
+		require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &grants))
+		require.Equal(t, expected, grants)
+
+		rr = requestAdminSocket(t, s, "GET", "/v1/users/access?topic=gold_topic", "")
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		grants = nil
+		require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &grants))
+		require.Equal(t, expected, grants)
+
+		rr = requestAdminSocket(t, s, "GET", "/v1/topics/gold_topic/access", "")
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		grants = nil
+		require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &grants))
+		require.Equal(t, expected, grants)
+
+		rr = request(t, s, "GET", "/v1/users/access?topic=gold*", "", admin)
+		require.Equal(t, 200, rr.Code, rr.Body.String())
+		var patternGrants []*apiAccessGrantResponse
+		require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &patternGrants))
+		require.Equal(t, []*apiAccessGrantResponse{{
+			Username: user.Everyone, Topic: "gold*", Permission: "read-only",
+		}}, patternGrants)
+
+		rr = request(t, s, "GET", "/v1/users/access?topic=missing", "", admin)
+		require.Equal(t, 200, rr.Code)
+		require.Equal(t, "[]", strings.TrimSpace(rr.Body.String()))
+
+		rr = request(t, s, "GET", "/v1/users/access", "", admin)
+		require.Equal(t, 400, rr.Code)
+
+		rr = request(t, s, "GET", "/v1/users/access?topic=bad/topic", "", admin)
+		require.Equal(t, 400, rr.Code)
+
+		ben := map[string]string{"Authorization": util.BasicAuth("ben", "ben")}
+		rr = request(t, s, "GET", "/v1/users/access?topic=gold_topic", "", ben)
+		require.Equal(t, 401, rr.Code)
+	})
+}
+
+func TestAccess_OnlineGrantRevokeLifecycle(t *testing.T) {
+	for _, cacheEnabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("access-cache-%t", cacheEnabled), func(t *testing.T) {
+			c := newTestConfigWithAuthFile(t, "")
+			c.AuthDefault = user.PermissionDenyAll
+			c.AuthAccessCacheEnabled = cacheEnabled
+			s := newTestServer(t, c)
+			defer s.closeDatabases()
+
+			require.Nil(t, s.userManager.AddUser("phil", "phil", user.RoleAdmin, false))
+			require.Nil(t, s.userManager.AddUser("ben", "ben", user.RoleUser, false))
+			admin := map[string]string{"Authorization": util.BasicAuth("phil", "phil")}
+			ben := map[string]string{"Authorization": util.BasicAuth("ben", "ben")}
+
+			// The admin API grants read/write without editing server.yml or restarting.
+			rr := request(t, s, "POST", "/v1/users/access", `{"username":"ben","topic":"onboarding","permission":"read-write"}`, admin)
+			require.Equal(t, 200, rr.Code, rr.Body.String())
+			rr = request(t, s, "GET", "/v1/users/access?topic=onboarding", "", admin)
+			require.Equal(t, 200, rr.Code, rr.Body.String())
+			var grants []*apiAccessGrantResponse
+			require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &grants))
+			require.Equal(t, []*apiAccessGrantResponse{{
+				Username: "ben", Topic: "onboarding", Permission: "read-write",
+			}}, grants)
+
+			stream := subscribeStream(t, s, "onboarding", ben)
+			rr = request(t, s, "PUT", "/onboarding", "welcome", ben)
+			require.Equal(t, 200, rr.Code, rr.Body.String())
+
+			// Revocation is persisted by the DELETE transaction and applies to the live stream.
+			rr = request(t, s, "DELETE", "/v1/users/access", `{"username":"ben","topic":"onboarding"}`, admin)
+			require.Equal(t, 200, rr.Code, rr.Body.String())
+			select {
+			case <-stream.ended:
+			case <-time.After(5 * time.Second):
+				t.Fatal("ben's subscription was not disconnected after access revocation")
+			}
+
+			rr = request(t, s, "PUT", "/onboarding", "blocked", ben)
+			require.Equal(t, 403, rr.Code)
+			require.Equal(t, errHTTPForbidden.Code, toHTTPError(t, rr.Body.String()).Code)
+
+			rr = request(t, s, "GET", "/onboarding/json?poll=1", "", ben)
+			require.Equal(t, 403, rr.Code)
+
+			rr = request(t, s, "GET", "/v1/users/access?topic=onboarding", "", admin)
+			require.Equal(t, 200, rr.Code)
+			require.Equal(t, "[]", strings.TrimSpace(rr.Body.String()))
+		})
+	}
+}
+
+func TestAccess_DenyPermissionImmediatelyDisconnects(t *testing.T) {
+	for _, cacheEnabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("access-cache-%t", cacheEnabled), func(t *testing.T) {
+			c := newTestConfigWithAuthFile(t, "")
+			c.AuthDefault = user.PermissionDenyAll
+			c.AuthAccessCacheEnabled = cacheEnabled
+			s := newTestServer(t, c)
+			defer s.closeDatabases()
+
+			require.Nil(t, s.userManager.AddUser("phil", "phil", user.RoleAdmin, false))
+			require.Nil(t, s.userManager.AddUser("ben", "ben", user.RoleUser, false))
+			admin := map[string]string{"Authorization": util.BasicAuth("phil", "phil")}
+			ben := map[string]string{"Authorization": util.BasicAuth("ben", "ben")}
+			require.Nil(t, s.userManager.AllowAccess("ben", "downgrade", user.PermissionReadWrite))
+
+			stream := subscribeStream(t, s, "downgrade", ben)
+			rr := request(t, s, "POST", "/v1/users/access", `{"username":"ben","topic":"downgrade","permission":"deny-all"}`, admin)
+			require.Equal(t, 200, rr.Code, rr.Body.String())
+			select {
+			case <-stream.ended:
+			case <-time.After(5 * time.Second):
+				t.Fatal("ben's subscription was not disconnected by a deny-all grant")
+			}
+
+			rr = request(t, s, "PUT", "/downgrade", "blocked", ben)
+			require.Equal(t, 403, rr.Code)
+		})
+	}
+}
+
+func TestAccess_PermissionDowngradeAffectsOnlyRevokedCapability(t *testing.T) {
+	cases := []struct {
+		name              string
+		permission        string
+		streamShouldEnd   bool
+		publishStatusCode int
+	}{
+		{name: "revoke-read-keep-write", permission: "write-only", streamShouldEnd: true, publishStatusCode: 200},
+		{name: "revoke-write-keep-read", permission: "read-only", streamShouldEnd: false, publishStatusCode: 403},
+	}
+	for _, cacheEnabled := range []bool{false, true} {
+		for _, tc := range cases {
+			t.Run(fmt.Sprintf("cache-%t/%s", cacheEnabled, tc.name), func(t *testing.T) {
+				c := newTestConfigWithAuthFile(t, "")
+				c.AuthDefault = user.PermissionDenyAll
+				c.AuthAccessCacheEnabled = cacheEnabled
+				s := newTestServer(t, c)
+				defer s.closeDatabases()
+
+				require.Nil(t, s.userManager.AddUser("phil", "phil", user.RoleAdmin, false))
+				require.Nil(t, s.userManager.AddUser("ben", "ben", user.RoleUser, false))
+				benUser, err := s.userManager.User("ben")
+				require.Nil(t, err)
+				admin := map[string]string{"Authorization": util.BasicAuth("phil", "phil")}
+				ben := map[string]string{"Authorization": util.BasicAuth("ben", "ben")}
+				require.Nil(t, s.userManager.AllowAccess("ben", "capability", user.PermissionReadWrite))
+
+				stream := subscribeStream(t, s, "capability", ben)
+				rr := request(t, s, "POST", "/v1/users/access",
+					fmt.Sprintf(`{"username":"ben","topic":"capability","permission":"%s"}`, tc.permission), admin)
+				require.Equal(t, 200, rr.Code, rr.Body.String())
+
+				if tc.streamShouldEnd {
+					select {
+					case <-stream.ended:
+					case <-time.After(5 * time.Second):
+						t.Fatal("the subscription for the revoked read capability was not disconnected")
+					}
+				} else {
+					select {
+					case <-stream.ended:
+						t.Fatal("a retained read capability must not disconnect the subscription")
+					case <-time.After(300 * time.Millisecond):
+					}
+					topics, err := s.topicsFromIDs(nil, "capability")
+					require.Nil(t, err)
+					require.Equal(t, 1, topics[0].SubscribersCount())
+				}
+
+				rr = request(t, s, "PUT", "/capability", "after-downgrade", ben)
+				require.Equal(t, tc.publishStatusCode, rr.Code, rr.Body.String())
+
+				rr = request(t, s, "GET", "/v1/users/access?topic=capability", "", admin)
+				require.Equal(t, 200, rr.Code, rr.Body.String())
+				var grants []*apiAccessGrantResponse
+				require.Nil(t, json.Unmarshal(rr.Body.Bytes(), &grants))
+				require.Equal(t, []*apiAccessGrantResponse{{
+					Username: "ben", Topic: "capability", Permission: tc.permission,
+				}}, grants)
+
+				topics, err := s.topicsFromIDs(nil, "capability")
+				require.Nil(t, err)
+				topics[0].CancelSubscriberUser(benUser.ID)
+				select {
+				case <-stream.ended:
+				case <-time.After(5 * time.Second):
+				}
+			})
+		}
+	}
+}
+
 func TestAccess_WritesTellPeers(t *testing.T) {
 	forEachBackend(t, func(t *testing.T, databaseURL string) {
 		// Subscribers are per node: an access write tells the other nodes to reload their access

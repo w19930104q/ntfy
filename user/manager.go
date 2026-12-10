@@ -840,6 +840,41 @@ func (a *Manager) Grants(username string) ([]Grant, error) {
 	return grants, nil
 }
 
+// TopicGrants returns every ACL row stored for the given topic or topic pattern.
+// The argument uses the API's "*" wildcard syntax; it is normalized to the escaped
+// SQL form used by user_access, so "my_topic" matches the stored "my\_topic" row and
+// "team*" matches a stored "team%" rule. It returns the raw rules for that exact key,
+// not the rules that may match a concrete topic through broader patterns.
+func (a *Manager) TopicGrants(topicPattern string) ([]TopicGrant, error) {
+	if !AllowedTopicPattern(topicPattern) {
+		return nil, ErrInvalidArgument
+	}
+	rows, err := a.db.ReadOnly().Query(a.queries.selectTopicAccess, toSQLWildcard(topicPattern))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	grants := make([]TopicGrant, 0)
+	for rows.Next() {
+		var username, storedTopic string
+		var read, write, provisioned bool
+		if err := rows.Scan(&username, &storedTopic, &read, &write, &provisioned); err != nil {
+			return nil, err
+		} else if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		grants = append(grants, TopicGrant{
+			Username: username,
+			Grant: Grant{
+				TopicPattern: fromSQLWildcard(storedTopic),
+				Permission:   NewPermission(read, write),
+				Provisioned:  provisioned,
+			},
+		})
+	}
+	return grants, nil
+}
+
 // AddReservation creates two access control entries for the given topic: one with full read/write
 // access for the given user, and one for Everyone with the given permission. Both entries are
 // created atomically in a single transaction. If limit is > 0, the reservation count is checked

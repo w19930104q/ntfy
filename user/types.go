@@ -169,6 +169,13 @@ type Grant struct {
 	Provisioned  bool // Whether the grant was provisioned by the config file
 }
 
+// TopicGrant is a Grant returned for one topic or stored topic pattern, with the
+// username the entry belongs to. The Everyone username is "*" for anonymous access.
+type TopicGrant struct {
+	Username string
+	Grant
+}
+
 // Reservation is a struct that represents the ownership over a topic by a user
 type Reservation struct {
 	Topic    string
@@ -380,6 +387,7 @@ type queries struct {
 	// Access queries
 	selectTopicPerms            string // Direct-DB authorizeTopicAccess query; used when the in-memory cache is disabled
 	selectAccessCacheAll        string // Bulk load: (user_name, topic, read, write) for the in-memory ACL cache
+	selectTopicAccess           string // All access rows for one stored topic or pattern, joined to the username
 	selectUserAllAccess         string
 	selectUserAccess            string
 	selectUserReservations      string
