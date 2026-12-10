@@ -66,6 +66,7 @@ type Server struct {
 	smtpServerBackend *smtpBackend
 	mailer            mail.Sender
 	topics            map[string]*topic
+	topicStats        *topicStatsRegistry
 	limiter           *limit.Service // Decides on and counts the visitors' usage, keyed by visitor key
 	visitors          *visitorEnv    // Shared by all visitors, which are built per request
 	topicService      *tp.Service    // Cluster-wide topic state: subscriber activity and rate visitors of the UnifiedPush topics
@@ -125,6 +126,7 @@ var (
 	apiVersionPath                                       = "/v1/version"
 	apiConfigPath                                        = "/v1/config"
 	apiStatsPath                                         = "/v1/stats"
+	apiTopicsPath                                        = "/v1/topics"
 	apiWebPushPath                                       = "/v1/webpush"
 	apiTiersPath                                         = "/v1/tiers"
 	apiUsersPath                                         = "/v1/users"
@@ -304,6 +306,7 @@ func New(conf *Config) (*Server, error) {
 		mailer:          sender,
 		ban:             banner,
 		topics:          topics,
+		topicStats:      newTopicStatsRegistry(),
 		messages:        messages,
 		messagesHistory: []int64{messages},
 		messagesFlushed: messages, // The loaded total is already persisted; only new publishes are deltas
@@ -462,6 +465,10 @@ func createAttachmentStore(conf *Config, messageCache *message.Cache) (*attachme
 // authorized and before its stream subscribes. Tests use it to land an access change in between;
 // it is always nil in production.
 var testHookBeforeSubscribe func()
+
+// testHookBeforeMessageCacheQuery, if non-nil, is called before a poll reads cached messages.
+// Tests use it to keep the poll active while observing subscriber stats; nil in production.
+var testHookBeforeMessageCacheQuery func()
 
 // Run executes the main server. It listens on HTTP (+ HTTPS, if configured), and starts
 // a manager go routine to print stats and prune messages.
@@ -877,6 +884,8 @@ func (s *Server) handleInternal(w http.ResponseWriter, r *http.Request, v *visit
 		return s.ensureWebPushEnabled(s.limitRequests(s.handleWebPushDelete))(w, r, v)
 	} else if r.Method == http.MethodGet && r.URL.Path == apiStatsPath {
 		return s.handleStats(w, r, v)
+	} else if r.Method == http.MethodGet && r.URL.Path == apiTopicsPath {
+		return s.ensureAdmin(s.handleTopicStats)(w, r, v)
 	} else if r.Method == http.MethodGet && r.URL.Path == apiAccountBillingTiersPath {
 		return s.ensurePaymentsEnabled(s.handleBillingTiersGet)(w, r, v)
 	} else if r.Method == http.MethodGet && r.URL.Path == apiTiersPath {
@@ -1067,6 +1076,7 @@ func (s *Server) handleMatrixDiscovery(w http.ResponseWriter) error {
 // the single choke point through which every published message must pass; t may be nil when
 // the topic has no local subscribers (delayed sender).
 func (s *Server) dispatch(v *visitor, t *topic, m *model.Message, opts dispatchOpts) error {
+	s.topicStats.RecordPublish(m, time.Now())
 	// Hand the message to the other cluster nodes: fire-and-forget, so a slow or dead peer never
 	// delays the publisher. Nop single-node.
 	if err := s.cluster.ForwardMessage(m); err != nil {
@@ -1757,6 +1767,10 @@ func (s *Server) handleSubscribeHTTP(w http.ResponseWriter, r *http.Request, v *
 	w.Header().Set("Content-Type", contentType+"; charset=utf-8")                    // Android/Volley client needs charset!
 	if poll {
 		for _, t := range topics {
+			t.BeginPoll()
+			defer t.EndPoll()
+		}
+		for _, t := range topics {
 			t.Keepalive()
 		}
 		meterPollBandwidth = true
@@ -1921,6 +1935,10 @@ func (s *Server) handleSubscribeWS(w http.ResponseWriter, r *http.Request, v *vi
 	w.Header().Set("Access-Control-Allow-Origin", s.config.AccessControlAllowOrigin) // CORS, allow cross-origin requests
 	if poll {
 		for _, t := range topics {
+			t.BeginPoll()
+			defer t.EndPoll()
+		}
+		for _, t := range topics {
 			t.Keepalive()
 		}
 		return s.sendOldMessages(w, topics, since, scheduled, v, sub)
@@ -2044,6 +2062,9 @@ func (s *Server) maybeSetRateVisitors(r *http.Request, v *visitor, topics []*top
 func (s *Server) sendOldMessages(w http.ResponseWriter, topics []*topic, since model.SinceMarker, scheduled bool, v *visitor, sub subscriber) error {
 	if since.IsNone() {
 		return nil
+	}
+	if testHookBeforeMessageCacheQuery != nil {
+		testHookBeforeMessageCacheQuery()
 	}
 	var marker *message.Marker
 	if since.IsID() {

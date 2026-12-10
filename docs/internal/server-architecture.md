@@ -384,6 +384,7 @@ Billing endpoints skip `withAccountSync`; the Stripe webhook drives the sync.
 | Method | Path | Handler |
 |---|---|---|
 | GET | `/v1/version` | `handleVersion` |
+| GET | `/v1/topics` | `handleTopicStats`; optional `topic` or `pattern` filters |
 | GET/POST/PUT/DELETE | `/v1/users` | `handleUsers{Get,Add,Update,Delete}` |
 | PUT/POST, DELETE | `/v1/users/access` | `handleAccessAllow`, `handleAccessReset` |
 | GET/POST/DELETE | `/v1/users/tokens` | `handleUsersTokens{Get,Add,Delete}` |

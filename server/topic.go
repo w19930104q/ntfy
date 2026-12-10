@@ -29,6 +29,7 @@ const (
 type topic struct {
 	ID          string
 	subscribers map[int]*topicSubscriber
+	polling     int
 	lastAccess  time.Time
 	delivered   map[string]time.Time // When recent messages went out to the subscribers, by message ID
 	mu          sync.RWMutex
@@ -108,7 +109,7 @@ func (t *topic) ExpireDelivered() {
 func (t *topic) Stale() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return len(t.subscribers) == 0 && time.Since(t.lastAccess) > topicExpungeAfter
+	return len(t.subscribers)+t.polling == 0 && time.Since(t.lastAccess) > topicExpungeAfter
 }
 
 func (t *topic) LastAccess() time.Time {
@@ -122,6 +123,24 @@ func (t *topic) Unsubscribe(id int) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.subscribers, id)
+}
+
+// BeginPoll records a poll request currently replaying this topic's messages
+func (t *topic) BeginPoll() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.polling++
+	t.lastAccess = time.Now()
+}
+
+// EndPoll removes one poll request recorded by BeginPoll
+func (t *topic) EndPoll() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.polling > 0 {
+		t.polling--
+	}
+	t.lastAccess = time.Now()
 }
 
 // Publish sends a live message to the subscribers that have not had it (see deliver), without
@@ -195,7 +214,7 @@ func (t *topic) deliver(v *visitor, messages []*model.Message) int {
 func (t *topic) Stats() (int, time.Time) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return len(t.subscribers), t.lastAccess
+	return len(t.subscribers) + t.polling, t.lastAccess
 }
 
 // Keepalive sets the last access time and ensures that Stale does not return true
@@ -209,7 +228,7 @@ func (t *topic) Keepalive() {
 func (t *topic) SubscribersCount() int {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
-	return len(t.subscribers)
+	return len(t.subscribers) + t.polling
 }
 
 // CancelAllSubscribers calls the cancel function of every subscriber, closing their connections
@@ -288,7 +307,7 @@ func (t *topic) Context() log.Context {
 	defer t.mu.RUnlock()
 	fields := map[string]any{
 		"topic":             t.ID,
-		"topic_subscribers": len(t.subscribers),
+		"topic_subscribers": len(t.subscribers) + t.polling,
 		"topic_last_access": util.FormatTime(t.lastAccess),
 	}
 	return fields

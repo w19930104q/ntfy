@@ -167,6 +167,13 @@ type apiStatsResponse struct {
 	MessagesRate float64 `json:"messages_rate"` // Average number of messages per second
 }
 
+type apiTopicStatsResponse struct {
+	Topic           string `json:"topic"`
+	Subscribers     int64  `json:"subscribers"`
+	Messages24h     int64  `json:"messages_24h"`
+	TrafficBytes24h int64  `json:"traffic_bytes_24h"`
+}
+
 type apiUserAddOrUpdateRequest struct {
 	Username string `json:"username"`
 	Password string `json:"password"`

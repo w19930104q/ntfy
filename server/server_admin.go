@@ -34,6 +34,7 @@ var (
 		apiUsersTokensPath,
 		apiUsersPasswordResetPath,
 		apiTiersPath,
+		apiTopicsPath,
 	}
 
 	// adminSocketUser is the synthetic admin every socket request runs as. Its name is one that
