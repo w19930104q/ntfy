@@ -189,10 +189,11 @@ describe("SubscriptionManager.addNotification", () => {
     expect((await db.notifications.get("m1")).new).toBe(1);
   });
 
-  it("does not store delete and clear events", async () => {
+  it("does not store delete, clear, and recall events", async () => {
     const { db, manager } = await setup();
     expect(await manager.addNotification(subscriptionId, message("d1", { event: "message_delete", sequence_id: "s1" }))).toBe(false);
     expect(await manager.addNotification(subscriptionId, message("c1", { event: "message_clear", sequence_id: "s1" }))).toBe(false);
+    expect(await manager.addNotification(subscriptionId, message("r1", { event: "message_recall", sequence_id: "s1" }))).toBe(false);
     expect(await db.notifications.count()).toBe(0);
     expect((await db.subscriptions.get(subscriptionId)).last).toBeNull();
   });

@@ -38,7 +38,7 @@ const (
 
 	// insertMessageColumns is the number of values insertMessageArgs returns per message, which is
 	// the number of columns in each backend's INSERT statement
-	insertMessageColumns = 24
+	insertMessageColumns = 27
 )
 
 const (
@@ -82,12 +82,13 @@ type queries struct {
 
 // Cache stores published messages
 type Cache struct {
-	db      *db.DB
-	queue   *util.BatchingQueue[*model.Message]
-	written chan struct{} // Closed once the batch writer has drained the queue (after queue.Close)
-	nop     bool
-	mu      *sync.Mutex // nil for PostgreSQL (concurrent writes supported), set for SQLite (single writer)
-	queries queries
+	db         *db.DB
+	queue      *util.BatchingQueue[*model.Message]
+	written    chan struct{} // Closed once the batch writer has drained the queue (after queue.Close)
+	nop        bool
+	mu         *sync.Mutex // nil for PostgreSQL (concurrent writes supported), set for SQLite (single writer)
+	mutationMu sync.Mutex  // Serializes per-target mutation transactions on this node
+	queries    queries
 	// claimTimeout is how long this node's claim on a due message holds off the others; it is a
 	// field only so tests can shorten it
 	claimTimeout time.Duration
@@ -175,7 +176,8 @@ func (c *Cache) addMessages(ms []*model.Message) error {
 // insertMessageArgs returns the values of one message row, in the order of the columns in the
 // backends' INSERT statements (postgresInsertMessagesQuery, sqliteInsertMessagesQuery)
 func insertMessageArgs(m *model.Message) ([]any, error) {
-	if m.Event != model.MessageEvent && m.Event != model.MessageDeleteEvent && m.Event != model.MessageClearEvent {
+	if m.Event != model.MessageEvent && m.Event != model.MessageDeleteEvent && m.Event != model.MessageClearEvent &&
+		m.Event != model.MessageEditEvent && m.Event != model.MessageRecallEvent {
 		return nil, model.ErrUnexpectedMessageType
 	}
 	published := m.Time <= time.Now().Unix()
@@ -227,6 +229,9 @@ func insertMessageArgs(m *model.Message) ([]any, error) {
 		util.SanitizeUTF8(m.ContentType),
 		m.Encoding,
 		published,
+		util.SanitizeUTF8(m.TargetID),
+		m.Revision,
+		m.Invalid,
 	}, nil
 }
 
@@ -703,7 +708,9 @@ func readMessages(rows *sql.Rows) ([]*model.Message, error) {
 func readMessage(rows *sql.Rows, extra ...any) (*model.Message, error) {
 	var timestamp, expires, attachmentSize, attachmentExpires int64
 	var priority int
-	var id, sequenceID, event, topic, msg, title, tagsStr, click, icon, actionsStr, attachmentName, attachmentType, attachmentURL, sender, user, contentType, encoding string
+	var revision int
+	var invalid bool
+	var id, sequenceID, event, topic, msg, title, tagsStr, click, icon, actionsStr, attachmentName, attachmentType, attachmentURL, sender, user, contentType, encoding, targetID string
 	dest := []any{
 		&id,
 		&sequenceID,
@@ -727,6 +734,9 @@ func readMessage(rows *sql.Rows, extra ...any) (*model.Message, error) {
 		&user,
 		&contentType,
 		&encoding,
+		&targetID,
+		&revision,
+		&invalid,
 	}
 	if err := rows.Scan(append(dest, extra...)...); err != nil {
 		return nil, err
@@ -774,6 +784,9 @@ func readMessage(rows *sql.Rows, extra ...any) (*model.Message, error) {
 		User:        user,
 		ContentType: contentType,
 		Encoding:    encoding,
+		TargetID:    targetID,
+		Revision:    revision,
+		Invalid:     invalid,
 	}, nil
 }
 

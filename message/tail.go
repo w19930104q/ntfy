@@ -96,6 +96,9 @@ func (t *Tail) nextPage() ([]*model.Message, bool, error) {
 			}
 			cursor = rowID
 		}
+		if m.Invalid {
+			continue // A superseded row was invalidated by a later edit/recall transaction
+		}
 		if published { // Scheduled messages go out through the delayed sender
 			messages = append(messages, m)
 		}

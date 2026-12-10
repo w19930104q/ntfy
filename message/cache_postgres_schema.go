@@ -33,7 +33,10 @@ const (
 			content_type TEXT NOT NULL,
 			encoding TEXT NOT NULL,
 			published BOOLEAN NOT NULL DEFAULT FALSE,
-			claimed_at BIGINT NOT NULL DEFAULT 0
+			claimed_at BIGINT NOT NULL DEFAULT 0,
+			target_id TEXT NOT NULL DEFAULT '',
+			revision INT NOT NULL DEFAULT 0,
+			invalid BOOLEAN NOT NULL DEFAULT FALSE
 		);
 		CREATE INDEX IF NOT EXISTS idx_message_mid ON message (mid);
 		CREATE INDEX IF NOT EXISTS idx_message_sequence_id ON message (sequence_id);
@@ -43,6 +46,24 @@ const (
 		CREATE INDEX IF NOT EXISTS idx_message_attachment_expires ON message (attachment_expires) WHERE attachment_deleted = FALSE;
 		CREATE INDEX IF NOT EXISTS idx_message_sender_attachment_expires ON message (sender, attachment_expires) WHERE user_id = '';
 		CREATE INDEX IF NOT EXISTS idx_message_user_id_attachment_expires ON message (user_id, attachment_expires);
+		CREATE INDEX IF NOT EXISTS idx_message_target ON message (topic, target_id, id);
+		CREATE TABLE IF NOT EXISTS message_revisions (
+			id BIGSERIAL PRIMARY KEY,
+			revision_id TEXT NOT NULL UNIQUE,
+			topic TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			sequence_id TEXT NOT NULL,
+			version INT NOT NULL,
+			kind TEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			previous_title TEXT NOT NULL,
+			previous_message TEXT NOT NULL,
+			title TEXT NOT NULL,
+			message TEXT NOT NULL,
+			actor_sender TEXT NOT NULL,
+			actor_user TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_message_revisions_message_version ON message_revisions (topic, message_id, version);
 		CREATE TABLE IF NOT EXISTS message_stats (
 			key TEXT PRIMARY KEY,
 			value BIGINT
@@ -67,6 +88,31 @@ const (
 	postgresMigrate16To17CreateIndexQuery = `
 		CREATE INDEX IF NOT EXISTS idx_message_topic_published_id ON message (topic, published, id);
 	`
+
+	// 17 -> 18: first-class edit/recall support and invalidation of superseded cache rows
+	postgresMigrate17To18EditHistoryQuery = `
+		ALTER TABLE message ADD COLUMN IF NOT EXISTS target_id TEXT NOT NULL DEFAULT '';
+		ALTER TABLE message ADD COLUMN IF NOT EXISTS revision INT NOT NULL DEFAULT 0;
+		ALTER TABLE message ADD COLUMN IF NOT EXISTS invalid BOOLEAN NOT NULL DEFAULT FALSE;
+		CREATE INDEX IF NOT EXISTS idx_message_target ON message (topic, target_id, id);
+		CREATE TABLE IF NOT EXISTS message_revisions (
+			id BIGSERIAL PRIMARY KEY,
+			revision_id TEXT NOT NULL UNIQUE,
+			topic TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			sequence_id TEXT NOT NULL,
+			version INT NOT NULL,
+			kind TEXT NOT NULL,
+			created_at BIGINT NOT NULL,
+			previous_title TEXT NOT NULL,
+			previous_message TEXT NOT NULL,
+			title TEXT NOT NULL,
+			message TEXT NOT NULL,
+			actor_sender TEXT NOT NULL,
+			actor_user TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_message_revisions_message_version ON message_revisions (topic, message_id, version);
+	`
 )
 
 var (
@@ -78,5 +124,6 @@ var (
 		{From: 14, To: 15}: schema.Query(postgresMigrate14To15CreateIndexQuery),
 		{From: 15, To: 16}: schema.Query(postgresMigrate15To16AddClaimedAtQuery),
 		{From: 16, To: 17}: schema.Query(postgresMigrate16To17CreateIndexQuery),
+		{From: 17, To: 18}: schema.Query(postgresMigrate17To18EditHistoryQuery),
 	}
 )

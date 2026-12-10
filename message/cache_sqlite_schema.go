@@ -35,7 +35,10 @@ const (
 			user TEXT NOT NULL,
 			content_type TEXT NOT NULL,
 			encoding TEXT NOT NULL,
-			published INT NOT NULL
+			published INT NOT NULL,
+			target_id TEXT NOT NULL DEFAULT(''),
+			revision INT NOT NULL DEFAULT(0),
+			invalid INT NOT NULL DEFAULT(0)
 		);
 		CREATE INDEX IF NOT EXISTS idx_mid ON messages (mid);
 		CREATE INDEX IF NOT EXISTS idx_sequence_id ON messages (sequence_id);
@@ -46,6 +49,24 @@ const (
 		CREATE INDEX IF NOT EXISTS idx_sender ON messages (sender);
 		CREATE INDEX IF NOT EXISTS idx_user ON messages (user);
 		CREATE INDEX IF NOT EXISTS idx_attachment_expires ON messages (attachment_expires);
+		CREATE INDEX IF NOT EXISTS idx_message_target ON messages (topic, target_id, id);
+		CREATE TABLE IF NOT EXISTS message_revisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			revision_id TEXT NOT NULL UNIQUE,
+			topic TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			sequence_id TEXT NOT NULL,
+			version INT NOT NULL,
+			kind TEXT NOT NULL,
+			created_at INT NOT NULL,
+			previous_title TEXT NOT NULL,
+			previous_message TEXT NOT NULL,
+			title TEXT NOT NULL,
+			message TEXT NOT NULL,
+			actor_sender TEXT NOT NULL,
+			actor_user TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_message_revisions_message_version ON message_revisions (topic, message_id, version);
 		CREATE TABLE IF NOT EXISTS stats (
 			key TEXT PRIMARY KEY,
 			value INT
@@ -174,6 +195,31 @@ const (
 	sqliteMigrate16To17CreateIndexQuery = `
 		CREATE INDEX IF NOT EXISTS idx_topic_published_time ON messages (topic, published, time);
 	`
+
+	// 17 -> 18: first-class edit/recall support and invalidation of superseded cache rows
+	sqliteMigrate17To18EditHistoryQuery = `
+		ALTER TABLE messages ADD COLUMN target_id TEXT NOT NULL DEFAULT('');
+		ALTER TABLE messages ADD COLUMN revision INT NOT NULL DEFAULT(0);
+		ALTER TABLE messages ADD COLUMN invalid INT NOT NULL DEFAULT(0);
+		CREATE INDEX IF NOT EXISTS idx_message_target ON messages (topic, target_id, id);
+		CREATE TABLE IF NOT EXISTS message_revisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			revision_id TEXT NOT NULL UNIQUE,
+			topic TEXT NOT NULL,
+			message_id TEXT NOT NULL,
+			sequence_id TEXT NOT NULL,
+			version INT NOT NULL,
+			kind TEXT NOT NULL,
+			created_at INT NOT NULL,
+			previous_title TEXT NOT NULL,
+			previous_message TEXT NOT NULL,
+			title TEXT NOT NULL,
+			message TEXT NOT NULL,
+			actor_sender TEXT NOT NULL,
+			actor_user TEXT NOT NULL
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_message_revisions_message_version ON message_revisions (topic, message_id, version);
+	`
 )
 
 var (
@@ -207,6 +253,7 @@ func sqliteMigrations(cacheDuration time.Duration) schema.Migrations {
 		{From: 14, To: 15}: schema.Nop, // Corresponds to Postgres migration
 		{From: 15, To: 16}: schema.Nop, // 15 -> 16 adds the Postgres claim column; SQLite is single-node
 		{From: 16, To: 17}: schema.Query(sqliteMigrate16To17CreateIndexQuery),
+		{From: 17, To: 18}: schema.Query(sqliteMigrate17To18EditHistoryQuery),
 	}
 }
 

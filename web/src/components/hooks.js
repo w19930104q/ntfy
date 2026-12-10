@@ -13,7 +13,14 @@ import versionChecker from "../app/VersionChecker";
 import { UnauthorizedError } from "../app/errors";
 import notifier from "../app/Notifier";
 import prefs from "../app/Prefs";
-import { EVENT_MESSAGE_DELETE, EVENT_MESSAGE_CLEAR, SW_PERIODIC_SYNC_EXTEND_TOKEN_TAG } from "../app/events";
+import {
+  EVENT_MESSAGE,
+  EVENT_MESSAGE_DELETE,
+  EVENT_MESSAGE_CLEAR,
+  EVENT_MESSAGE_EDIT,
+  EVENT_MESSAGE_RECALL,
+  SW_PERIODIC_SYNC_EXTEND_TOKEN_TAG,
+} from "../app/events";
 
 /**
  * Wire connectionManager and subscriptionManager so that subscriptions are updated when the connection
@@ -58,7 +65,19 @@ export const useConnectionListeners = (account, subscriptions, users, webPushTop
         // - Web app: hooks.js:handleNotification()
         // - Web app: sw.js:handleMessage(), sw.js:handleMessageClear(), ...
 
-        if (notification.event === EVENT_MESSAGE_DELETE && notification.sequence_id) {
+        if (notification.event === EVENT_MESSAGE_RECALL) {
+          const sequenceId = notification.sequence_id || notification.target_id || notification.id;
+          await subscriptionManager.deleteNotificationBySequenceId(subscription.id, sequenceId);
+          await notifier.cancel(subscription, { ...notification, sequence_id: sequenceId });
+        } else if (notification.event === EVENT_MESSAGE_EDIT) {
+          // Store and render the revision as the current notification for its sequence. The
+          // sequence/tag stays stable, so the existing card and system notification are replaced.
+          const updated = { ...notification, event: EVENT_MESSAGE };
+          const added = await subscriptionManager.addNotification(subscription.id, updated);
+          if (added) {
+            await subscriptionManager.notify(subscription.id, updated);
+          }
+        } else if (notification.event === EVENT_MESSAGE_DELETE && notification.sequence_id) {
           await subscriptionManager.deleteNotificationBySequenceId(subscription.id, notification.sequence_id);
           await notifier.cancel(subscription, notification);
         } else if (notification.event === EVENT_MESSAGE_CLEAR && notification.sequence_id) {

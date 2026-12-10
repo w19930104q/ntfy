@@ -76,6 +76,34 @@ describe("Poller.poll", () => {
     expect(await stored()).toEqual(["message m2"]);
   });
 
+  it("replaces a cached sequence when a message_edit event is polled", async () => {
+    await subscriptionManager.addNotification(
+      subscriptionId,
+      message("m1", { sequence_id: "s1", title: "Old title", message: "Old body", time: now() - 2 }),
+    );
+    await poll([
+      message("e1", {
+        sequence_id: "s1",
+        target_id: "m1",
+        event: "message_edit",
+        revision: 1,
+        title: "New title",
+        message: "New body",
+        time: now() - 1,
+      }),
+    ]);
+    const notifications = await db.notifications.toArray();
+    expect(notifications).toHaveLength(1);
+    expect(notifications[0]).toMatchObject({ sequenceId: "s1", title: "New title", message: "New body" });
+  });
+
+  it("removes a cached sequence when a message_recall event is polled", async () => {
+    await subscriptionManager.addNotification(subscriptionId, message("m1", { sequence_id: "s1" }));
+    await subscriptionManager.addNotification(subscriptionId, message("m2", { sequence_id: "s2" }));
+    await poll([message("r1", { sequence_id: "s1", target_id: "m1", event: "message_recall", revision: 1 })]);
+    expect(await stored()).toEqual(["message m2"]);
+  });
+
   it("does not store messages older than the auto-delete setting", async () => {
     prefs.deleteAfter.mockResolvedValue(3600);
     await poll([message("old", { time: now() - 7200 }), message("new")]);

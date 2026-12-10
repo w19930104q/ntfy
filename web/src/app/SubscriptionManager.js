@@ -4,7 +4,7 @@ import prefs from "./Prefs";
 import db from "./db";
 import { topicUrl } from "./utils";
 import { messageWithSequenceId } from "./notificationUtils";
-import { EVENT_MESSAGE, EVENT_MESSAGE_CLEAR, EVENT_MESSAGE_DELETE } from "./events";
+import { EVENT_MESSAGE, EVENT_MESSAGE_CLEAR, EVENT_MESSAGE_DELETE, EVENT_MESSAGE_RECALL } from "./events";
 
 export class SubscriptionManager {
   constructor(dbImpl) {
@@ -191,7 +191,11 @@ export class SubscriptionManager {
 
   /** Adds notification, or returns false if it already exists */
   async addNotification(subscriptionId, notification) {
-    if (notification.event === EVENT_MESSAGE_DELETE || notification.event === EVENT_MESSAGE_CLEAR) {
+    if (
+      notification.event === EVENT_MESSAGE_DELETE ||
+      notification.event === EVENT_MESSAGE_CLEAR ||
+      notification.event === EVENT_MESSAGE_RECALL
+    ) {
       return false;
     }
     try {

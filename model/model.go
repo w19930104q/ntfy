@@ -16,6 +16,8 @@ const (
 	MessageEvent       = "message"
 	MessageDeleteEvent = "message_delete"
 	MessageClearEvent  = "message_clear"
+	MessageEditEvent   = "message_edit"
+	MessageRecallEvent = "message_recall"
 	PollRequestEvent   = "poll_request"
 )
 
@@ -36,6 +38,8 @@ type Message struct {
 	Expires     int64       `json:"expires,omitempty"`     // Unix time in seconds (not required for open/keepalive)
 	Event       string      `json:"event"`                 // One of the above
 	Topic       string      `json:"topic"`
+	TargetID    string      `json:"target_id,omitempty"` // Original message ID targeted by an edit/recall event
+	Revision    int         `json:"revision,omitempty"`  // Monotonic revision number for edit/recall events
 	Title       string      `json:"title,omitempty"`
 	Message     string      `json:"message,omitempty"`
 	Priority    int         `json:"priority,omitempty"`
@@ -49,6 +53,7 @@ type Message struct {
 	Encoding    string      `json:"encoding,omitempty"`     // Empty for raw UTF-8, or "base64" for encoded bytes
 	Sender      netip.Addr  `json:"-"`                      // IP address of uploader, used for rate limiting
 	User        string      `json:"-"`                      // UserID of the uploader, used to associated attachments
+	Invalid     bool        `json:"-"`                      // True when a newer revision supersedes this cached row
 }
 
 // Context returns a log context for the message
@@ -204,6 +209,41 @@ func NewActionMessage(event, topic, sequenceID string) *Message {
 	m := NewMessage(event, topic, "")
 	m.SequenceID = sequenceID
 	return m
+}
+
+// MessageSnapshot is the title and body of a message at one revision.
+type MessageSnapshot struct {
+	Title   string `json:"title"`
+	Message string `json:"message"`
+}
+
+// MessageRevision is one edit or recall and retains the content before and after the change.
+type MessageRevision struct {
+	ID              string           `json:"id"`
+	Topic           string           `json:"topic"`
+	MessageID       string           `json:"message_id"`
+	SequenceID      string           `json:"sequence_id,omitempty"`
+	Version         int              `json:"version"`
+	Type            string           `json:"type"` // model.MessageEditEvent or model.MessageRecallEvent
+	Time            int64            `json:"time"`
+	Title           string           `json:"title"`
+	Message         string           `json:"message"`
+	PreviousTitle   string           `json:"previous_title,omitempty"`
+	PreviousMessage string           `json:"previous_message,omitempty"`
+	Before          *MessageSnapshot `json:"before,omitempty"`
+	After           *MessageSnapshot `json:"after,omitempty"`
+	ActorUser       string           `json:"actor_user,omitempty"`
+}
+
+// MessageEditHistory is the retained revision history of one message.
+type MessageEditHistory struct {
+	Topic          string             `json:"topic"`
+	MessageID      string             `json:"message_id"`
+	SequenceID     string             `json:"sequence_id,omitempty"`
+	Status         string             `json:"status"` // "active" or "recalled"
+	CurrentVersion int                `json:"current_version"`
+	Current        *MessageSnapshot   `json:"current,omitempty"`
+	Revisions      []*MessageRevision `json:"revisions"`
 }
 
 // NewPollRequestMessage is a convenience method to create a poll request message

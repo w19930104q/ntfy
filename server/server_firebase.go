@@ -227,6 +227,32 @@ func toFirebaseMessage(m *model.Message, auther user.Auther) (*messaging.Message
 			"sequence_id": m.SequenceID,
 		}
 		apnsConfig = createAPNSBackgroundConfig(data)
+	case model.MessageEditEvent:
+		data = map[string]string{
+			"id":           m.ID,
+			"time":         fmt.Sprintf("%d", m.Time),
+			"event":        m.Event,
+			"topic":        m.Topic,
+			"target_id":    m.TargetID,
+			"sequence_id":  m.SequenceID,
+			"revision":     fmt.Sprintf("%d", m.Revision),
+			"title":        m.Title,
+			"message":      m.Message,
+			"content_type": m.ContentType,
+			"encoding":     m.Encoding,
+		}
+		apnsConfig = createAPNSAlertConfig(m, data)
+	case model.MessageRecallEvent:
+		data = map[string]string{
+			"id":          m.ID,
+			"time":        fmt.Sprintf("%d", m.Time),
+			"event":       m.Event,
+			"topic":       m.Topic,
+			"target_id":   m.TargetID,
+			"sequence_id": m.SequenceID,
+			"revision":    fmt.Sprintf("%d", m.Revision),
+		}
+		apnsConfig = createAPNSBackgroundConfig(data)
 	case model.MessageEvent:
 		if auther != nil {
 			// If "anonymous read" for a topic is not allowed, we cannot send the message along

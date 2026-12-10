@@ -12,6 +12,8 @@ import {
   EVENT_MESSAGE,
   EVENT_MESSAGE_CLEAR,
   EVENT_MESSAGE_DELETE,
+  EVENT_MESSAGE_EDIT,
+  EVENT_MESSAGE_RECALL,
   SW_PERIODIC_SYNC_EXTEND_TOKEN_TAG,
   SW_WEBPUSH_EVENT_MESSAGE,
   SW_WEBPUSH_EVENT_SUBSCRIPTION_EXPIRING,
@@ -273,7 +275,13 @@ const handlePush = async (data) => {
     const { message } = data;
     if (message.event === EVENT_MESSAGE) {
       return await handlePushMessage(data);
+    } else if (message.event === EVENT_MESSAGE_EDIT) {
+      // The edit carries the full current title/body and the stable sequence/tag. Treat it as
+      // a replacement message so the SW upserts IndexedDB and replaces the system notification.
+      return await handlePushMessage({ ...data, message: { ...message, event: EVENT_MESSAGE } });
     } else if (message.event === EVENT_MESSAGE_DELETE) {
+      return await handlePushMessageDelete(data);
+    } else if (message.event === EVENT_MESSAGE_RECALL) {
       return await handlePushMessageDelete(data);
     } else if (message.event === EVENT_MESSAGE_CLEAR) {
       return await handlePushMessageClear(data);

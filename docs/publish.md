@@ -4310,6 +4310,112 @@ An example response from the server with the `message_delete` event may look lik
     Deleted sequences can be revived by publishing a new message with the same sequence ID. The notification will
     reappear as a new message.
 
+### Editing and recalling a sent message
+
+The sequence-based updates above are append-only: each update is a separate `message` row linked by
+`sequence_id`. For a direct mutable revision of one already sent message, use the message `id` returned when it
+was published. The server stores each revision, emits a dedicated event to subscribers, and marks the superseded
+cache row invalid.
+
+#### Edit title and content
+
+Send a `PATCH` request to `/<topic>/<message_id>` with a JSON body. Both fields are optional; omitted fields keep
+the current value.
+
+```bash
+curl -X PATCH \
+  -H "Content-Type: application/json" \
+  -d '{"title":"Corrected title","message":"Corrected body"}' \
+  https://ntfy.example.com/mytopic/xE73Iyuabi
+```
+
+The response is the new revision event:
+
+```json
+{
+  "id": "kQ9...",
+  "time": 1765360000,
+  "event": "message_edit",
+  "topic": "mytopic",
+  "target_id": "xE73Iyuabi",
+  "sequence_id": "xE73Iyuabi",
+  "revision": 1,
+  "title": "Corrected title",
+  "message": "Corrected body"
+}
+```
+
+`message_edit` is delivered live to JSON/SSE/WebSocket subscribers and through web push. Clients should replace
+the notification identified by `target_id` (or the stable `sequence_id`). The same operation is also available as
+`POST`, `PUT`, or `PATCH /<topic>/<message_id>/edit`; for the action endpoint, a plain-text request body is used
+as the new message and `X-Title` can set the title.
+
+#### Read edit history
+
+Each edit stores the title and body before and after the change:
+
+```bash
+curl https://ntfy.example.com/mytopic/xE73Iyuabi/history
+```
+
+```json
+{
+  "topic": "mytopic",
+  "message_id": "xE73Iyuabi",
+  "sequence_id": "xE73Iyuabi",
+  "status": "active",
+  "current_version": 1,
+  "current": {"title": "Corrected title", "message": "Corrected body"},
+  "revisions": [
+    {
+      "id": "kQ9...",
+      "message_id": "xE73Iyuabi",
+      "version": 1,
+      "type": "message_edit",
+      "time": 1765360000,
+      "previous_title": "Original title",
+      "previous_message": "Original body",
+      "title": "Corrected title",
+      "message": "Corrected body",
+      "before": {"title": "Original title", "message": "Original body"},
+      "after": {"title": "Corrected title", "message": "Corrected body"}
+    }
+  ]
+}
+```
+
+The history endpoint requires write access to the topic and the original publisher identity (server
+administrators are allowed too). Revision records remain available to the publisher for audit even after a recall;
+the normal message history/replay endpoints only expose the recall tombstone after withdrawal.
+
+#### Recall a message
+
+Withdraw a message with `DELETE /<topic>/<message_id>/recall`. `POST /<topic>/<message_id>/recall` and
+`POST /<topic>/<message_id>/withdraw` are accepted aliases.
+
+For a message published without a custom sequence ID, its returned `id` is also its default sequence ID, so
+`DELETE /<topic>/<message_id>` performs the same recall. The historical append-only
+`DELETE /<topic>/<custom_sequence_id>` flow and the `/<topic>/<sequence_id>/delete` GET endpoint keep their
+existing `message_delete` behavior.
+
+```bash
+curl -X DELETE https://ntfy.example.com/mytopic/xE73Iyuabi/recall
+```
+
+The response and subscriber event use `message_recall` and contain `target_id`, `sequence_id`, and the new
+revision number, with empty title/body. Subscribers remove the cached notification immediately. Replay and poll
+responses exclude the superseded message and edit revisions, so the recalled content cannot be retrieved through the
+normal message history API. Repeating a recall is idempotent. A later edit of a recalled message returns
+`409 Conflict`.
+
+Edits and recalls for one message are serialized in a database transaction with a per-message lock and a monotonic
+revision. Concurrent operations therefore have one total order; the latest committed operation determines the
+current state, and live events, cache replay, and revision history converge to that same state.
+
+The publisher must have write access to the topic and match the original publisher identity: the authenticated
+user ID for messages sent with credentials, or the publishing IP for anonymous messages. The same identity rule
+protects the revision history. Server administrators can edit, recall, and inspect history for any message.
+
 ## Authentication
 Depending on whether the server is configured to support [access control](config.md#access-control), some topics
 may be read/write protected so that only users with the correct credentials can subscribe or publish to them.
